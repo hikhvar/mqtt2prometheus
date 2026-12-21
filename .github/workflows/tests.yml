@@ -12,7 +12,8 @@ jobs:
       matrix:
         # Test oldest and newest supported version
         go-version: [1.26.x, 1.27.x]
-        platform: [ubuntu-latest, macos-latest, windows-latest]
+        # remove macos-latest to avoid failures due to lack of runners
+        platform: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.platform }}
     steps:
     - name: Install Go

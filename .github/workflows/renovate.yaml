@@ -4,6 +4,8 @@ on:
     # The "*" (#42, asterisk) character has special semantics in YAML, so this
     # string has to be quoted.
     - cron: '20 14 * * *'
+permissions:
+  contents: read
 jobs:
   renovate:
     runs-on: ubuntu-latest

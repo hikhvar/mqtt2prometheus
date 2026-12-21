@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -168,7 +169,7 @@ func main() {
 		WebConfigFile:      webConfigFlag,
 	}
 	go func() {
-		err = web.ListenAndServe(s, webFlags, slog.Default())
+		err = web.ListenAndServe(s, webFlags, newWebLogger(os.Stderr, *logLevelFlag, *logEncodingFlag))
 		if err != nil {
 			logger.Fatal("Error while serving http", zap.Error(err))
 		}
@@ -229,6 +230,16 @@ func mustSetupLogger() *zap.Logger {
 
 	config.SetProcessContext(logger)
 	return logger
+}
+
+func newWebLogger(output io.Writer, level zapcore.Level, encoding string) *slog.Logger {
+	// Zap levels advance by one; slog levels advance by four.
+	opts := &slog.HandlerOptions{Level: slog.Level(level) * 4}
+	var handler slog.Handler = slog.NewTextHandler(output, opts)
+	if encoding == "json" {
+		handler = slog.NewJSONHandler(output, opts)
+	}
+	return slog.New(handler)
 }
 
 func setupExtractor(cfg config.Config) (metrics.Extractor, error) {

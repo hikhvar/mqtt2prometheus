@@ -311,7 +311,7 @@ func (p *Parser) readMetricState(metricID string) (*metricState, error) {
 		}
 		return state, fmt.Errorf("failed to read file %q: %v", f.Name(), err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	var data []byte
 	if info, err := f.Stat(); err == nil {
@@ -336,9 +336,12 @@ func (p *Parser) writeMetricState(metricID string, state *metricState) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
 	if _, err = f.Write(out); err != nil {
+		_ = f.Close()
 		return fmt.Errorf("failed to write file %q: %v", f.Name(), err)
+	}
+	if err = f.Close(); err != nil {
+		return fmt.Errorf("failed to close file %q: %v", f.Name(), err)
 	}
 	return nil
 }

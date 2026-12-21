@@ -23,12 +23,32 @@ func testNow() time.Time {
 	return now
 }
 
+func TestParser_metricStateRoundTrip(t *testing.T) {
+	p := NewParser(nil, ".", t.TempDir())
+	want := &metricState{dynamic: dynamicState{Offset: 12.5, LastRawValue: 3}}
+
+	if err := p.writeMetricState("metric", want); err != nil {
+		t.Fatal(err)
+	}
+	got, err := p.readMetricState("metric")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.dynamic, want.dynamic) {
+		t.Errorf("state = %+v, want %+v", got.dynamic, want.dynamic)
+	}
+}
+
 func TestParser_parseMetric(t *testing.T) {
 	stateDir, err := os.MkdirTemp("", "parser_test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.RemoveAll(stateDir)
+	defer func() {
+		if err := os.RemoveAll(stateDir); err != nil {
+			t.Error(err)
+		}
+	}()
 
 	now = testNow
 	type fields struct {
@@ -40,7 +60,7 @@ func TestParser_parseMetric(t *testing.T) {
 		value      interface{}
 	}
 
-	var errorValue float64 = 42.44
+	errorValue := 42.44
 
 	tests := []struct {
 		name      string
@@ -846,7 +866,11 @@ func TestParser_evalExpression(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer os.RemoveAll(stateDir)
+			defer func() {
+				if err := os.RemoveAll(stateDir); err != nil {
+					t.Error(err)
+				}
+			}()
 			defer func() { testNowElapsed = time.Duration(0) }()
 
 			p := NewParser(nil, ".", stateDir)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"time"
@@ -14,8 +15,6 @@ import (
 	"go.uber.org/zap/zapcore"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
-	"github.com/go-kit/kit/log"
-	kitzap "github.com/go-kit/kit/log/zap"
 	"github.com/hikhvar/mqtt2prometheus/pkg/config"
 	"github.com/hikhvar/mqtt2prometheus/pkg/metrics"
 	"github.com/hikhvar/mqtt2prometheus/pkg/mqttclient"
@@ -164,8 +163,12 @@ func main() {
 		Addr:    getListenAddress(),
 		Handler: http.DefaultServeMux,
 	}
+	webFlags := &web.FlagConfig{
+		WebListenAddresses: &[]string{s.Addr},
+		WebConfigFile:      webConfigFlag,
+	}
 	go func() {
-		err = web.ListenAndServe(s, *webConfigFlag, setupGoKitLogger(logger))
+		err = web.ListenAndServe(s, webFlags, slog.Default())
 		if err != nil {
 			logger.Fatal("Error while serving http", zap.Error(err))
 		}
@@ -226,10 +229,6 @@ func mustSetupLogger() *zap.Logger {
 
 	config.SetProcessContext(logger)
 	return logger
-}
-
-func setupGoKitLogger(l *zap.Logger) log.Logger {
-	return kitzap.NewZapSugarLogger(l, zap.NewAtomicLevelAt(*logLevelFlag).Level())
 }
 
 func setupExtractor(cfg config.Config) (metrics.Extractor, error) {

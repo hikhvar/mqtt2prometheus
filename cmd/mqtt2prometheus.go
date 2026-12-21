@@ -6,7 +6,8 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"io/ioutil"
+	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"time"
@@ -15,8 +16,6 @@ import (
 	"go.uber.org/zap/zapcore"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
-	"github.com/go-kit/kit/log"
-	kitzap "github.com/go-kit/kit/log/zap"
 	"github.com/hikhvar/mqtt2prometheus/pkg/config"
 	"github.com/hikhvar/mqtt2prometheus/pkg/metrics"
 	"github.com/hikhvar/mqtt2prometheus/pkg/mqttclient"
@@ -95,7 +94,7 @@ func main() {
 		if mqtt_password == "" {
 			logger.Fatal("MQTT2PROM_MQTT_PASSWORD is required")
 		}
-		secret, err := ioutil.ReadFile(mqtt_password)
+		secret, err := os.ReadFile(mqtt_password)
 		if err != nil {
 			logger.Fatal("unable to read mqtt password from secret file", zap.Error(err))
 		}
@@ -165,8 +164,12 @@ func main() {
 		Addr:    getListenAddress(),
 		Handler: http.DefaultServeMux,
 	}
+	webFlags := &web.FlagConfig{
+		WebListenAddresses: &[]string{s.Addr},
+		WebConfigFile:      webConfigFlag,
+	}
 	go func() {
-		err = web.ListenAndServe(s, *webConfigFlag, setupGoKitLogger(logger))
+		err = web.ListenAndServe(s, webFlags, newWebLogger(os.Stderr, *logLevelFlag, *logEncodingFlag))
 		if err != nil {
 			logger.Fatal("Error while serving http", zap.Error(err))
 		}
@@ -229,8 +232,14 @@ func mustSetupLogger() *zap.Logger {
 	return logger
 }
 
-func setupGoKitLogger(l *zap.Logger) log.Logger {
-	return kitzap.NewZapSugarLogger(l, zap.NewAtomicLevelAt(*logLevelFlag).Level())
+func newWebLogger(output io.Writer, level zapcore.Level, encoding string) *slog.Logger {
+	// Zap levels advance by one; slog levels advance by four.
+	opts := &slog.HandlerOptions{Level: slog.Level(level) * 4}
+	var handler slog.Handler = slog.NewTextHandler(output, opts)
+	if encoding == "json" {
+		handler = slog.NewJSONHandler(output, opts)
+	}
+	return slog.New(handler)
 }
 
 func setupExtractor(cfg config.Config) (metrics.Extractor, error) {
@@ -252,7 +261,7 @@ func setupExtractor(cfg config.Config) (metrics.Extractor, error) {
 func newTLSConfig(cfg config.Config) (*tls.Config, error) {
 	certpool := x509.NewCertPool()
 	if cfg.MQTT.CACert != "" {
-		pemCerts, err := ioutil.ReadFile(cfg.MQTT.CACert)
+		pemCerts, err := os.ReadFile(cfg.MQTT.CACert)
 		if err != nil {
 			return nil, fmt.Errorf("failed to load ca_cert file: %w", err)
 		}

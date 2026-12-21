@@ -23,12 +23,32 @@ func testNow() time.Time {
 	return now
 }
 
+func TestParser_metricStateRoundTrip(t *testing.T) {
+	p := NewParser(nil, ".", t.TempDir())
+	want := &metricState{dynamic: dynamicState{Offset: 12.5, LastRawValue: 3}}
+
+	if err := p.writeMetricState("metric", want); err != nil {
+		t.Fatal(err)
+	}
+	got, err := p.readMetricState("metric")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.dynamic, want.dynamic) {
+		t.Errorf("state = %+v, want %+v", got.dynamic, want.dynamic)
+	}
+}
+
 func TestParser_parseMetric(t *testing.T) {
 	stateDir, err := os.MkdirTemp("", "parser_test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.RemoveAll(stateDir)
+	defer func() {
+		if err := os.RemoveAll(stateDir); err != nil {
+			t.Error(err)
+		}
+	}()
 
 	now = testNow
 	type fields struct {
@@ -40,7 +60,7 @@ func TestParser_parseMetric(t *testing.T) {
 		value      interface{}
 	}
 
-	var errorValue float64 = 42.44
+	errorValue := 42.44
 
 	tests := []struct {
 		name      string
@@ -763,6 +783,101 @@ func floatP(f float64) *float64 {
 	return &f
 }
 
+func TestParser_expressionDynamicRawValues(t *testing.T) {
+	tests := []struct {
+		name       string
+		expression string
+		values     []interface{}
+		want       []float64
+	}{
+		{
+			name:       "string function",
+			expression: `float(len(replace(raw_value, ".", "")))`,
+			values:     []interface{}{"12.6", "3.14"},
+			want:       []float64{3, 3},
+		},
+		{
+			name:       "changing raw value types",
+			expression: `float(raw_value)`,
+			values:     []interface{}{"12.5", 3.5},
+			want:       []float64{12.5, 3.5},
+		},
+		{
+			name:       "previous raw value",
+			expression: `last_raw_value == nil ? 0 : float(len(replace(last_raw_value, ".", "")))`,
+			values:     []interface{}{"12.6", "3.14"},
+			want:       []float64{0, 3},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := NewParser(nil, ".", t.TempDir())
+			for i, raw := range tt.values {
+				got, err := p.evalExpressionValue("metric", tt.expression, raw, 0)
+				if err != nil {
+					t.Fatalf("value %d: %v", i, err)
+				}
+				if got != tt.want[i] {
+					t.Errorf("value %d: got %v, want %v", i, got, tt.want[i])
+				}
+			}
+		})
+	}
+}
+
+func TestParser_dynamicLabelExpressionTypes(t *testing.T) {
+	tests := []struct {
+		name       string
+		expression string
+		values     []interface{}
+		want       []string
+	}{
+		{
+			name:       "string functions and previous result",
+			expression: `replace(last_result, ".", "") + replace(raw_value, ".", "")`,
+			values:     []interface{}{"1.2", "3.4"},
+			want:       []string{"12", "1234"},
+		},
+		{
+			name:       "changing raw value types",
+			expression: `string(raw_value)`,
+			values:     []interface{}{"12.5", 3.5},
+			want:       []string{"12.5", "3.5"},
+		},
+		{
+			name:       "previous raw value",
+			expression: `last_raw_value == nil ? "" : replace(last_raw_value, ".", "")`,
+			values:     []interface{}{"12.6", "3.14"},
+			want:       []string{"", "126"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := NewParser(nil, ".", t.TempDir())
+			for i, raw := range tt.values {
+				got, err := p.evalExpressionLabel("metric", "label", tt.expression, raw, 0)
+				if err != nil {
+					t.Fatalf("value %d: %v", i, err)
+				}
+				if got != tt.want[i] {
+					t.Errorf("value %d: got %q, want %q", i, got, tt.want[i])
+				}
+			}
+		})
+	}
+}
+
+func TestParser_expressionRejectsInvalidInputs(t *testing.T) {
+	for _, expression := range []string{`unknown_variable`, `replace(value, ".", "")`} {
+		t.Run(expression, func(t *testing.T) {
+			p := NewParser(nil, ".", t.TempDir())
+			if _, err := p.evalExpressionLabel("metric", "label", expression, "1.2", 1.2); err == nil {
+				t.Fatal("expected a compile error")
+			}
+		})
+	}
+}
+
 func TestParser_evalExpression(t *testing.T) {
 	now = testNow
 	testNowElapsed = time.Duration(0)
@@ -846,7 +961,11 @@ func TestParser_evalExpression(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer os.RemoveAll(stateDir)
+			defer func() {
+				if err := os.RemoveAll(stateDir); err != nil {
+					t.Error(err)
+				}
+			}()
 			defer func() { testNowElapsed = time.Duration(0) }()
 
 			p := NewParser(nil, ".", stateDir)

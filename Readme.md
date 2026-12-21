@@ -372,6 +372,7 @@ During the evaluation, the following variables are available to the expression:
 * `raw_value` - the raw MQTT sensor value (without any conversion)
 * `value` - the current sensor value (after string-value mapping, if configured)
 * `last_value` - the `value` during the previous expression evaluation
+* `last_raw_value` - the `raw_value` during the previous expression evaluation, or nil before the first evaluation
 * `last_result` - the result from the previous expression evaluation (a float for `raw_expression`/`expression`, a string for `dynamic_labels`)
 * `elapsed` - the time that passed since the previous evaluation, as a [Duration](https://pkg.go.dev/time#Duration) value
 

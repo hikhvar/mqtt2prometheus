@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/expr-lang/expr"
+	"github.com/expr-lang/expr/types"
 	"github.com/expr-lang/expr/vm"
 	"github.com/hikhvar/mqtt2prometheus/pkg/config"
 	"gopkg.in/yaml.v2"
@@ -130,11 +131,12 @@ func toFloat64(i interface{}) float64 {
 func defaultExprEnv() map[string]interface{} {
 	return map[string]interface{}{
 		// Variables
-		env_raw_value:   nil,
-		env_value:       0.0,
-		env_last_value:  0.0,
-		env_last_result: 0.0,
-		env_elapsed:     time.Duration(0),
+		env_raw_value:      nil,
+		env_last_raw_value: nil,
+		env_value:          0.0,
+		env_last_value:     0.0,
+		env_last_result:    0.0,
+		env_elapsed:        time.Duration(0),
 		// Functions
 		env_now:   now,
 		env_int:   toInt64,
@@ -146,6 +148,16 @@ func defaultExprEnv() map[string]interface{} {
 		env_min:   math.Min,
 		env_max:   math.Max,
 	}
+}
+
+func exprEnvTypes(env map[string]interface{}) types.Map {
+	envTypes := make(types.Map, len(env))
+	for key, value := range env {
+		envTypes[key] = types.TypeOf(value)
+	}
+	envTypes[env_raw_value] = types.Any
+	envTypes[env_last_raw_value] = types.Any
+	return envTypes
 }
 
 func NewParser(metrics []config.MetricConfig, separator, stateDir string) Parser {
@@ -311,7 +323,7 @@ func (p *Parser) readMetricState(metricID string) (*metricState, error) {
 		}
 		return state, fmt.Errorf("failed to read file %q: %v", f.Name(), err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	var data []byte
 	if info, err := f.Stat(); err == nil {
@@ -336,9 +348,12 @@ func (p *Parser) writeMetricState(metricID string, state *metricState) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
 	if _, err = f.Write(out); err != nil {
+		_ = f.Close()
 		return fmt.Errorf("failed to write file %q: %v", f.Name(), err)
+	}
+	if err = f.Close(); err != nil {
+		return fmt.Errorf("failed to close file %q: %v", f.Name(), err)
 	}
 	return nil
 }
@@ -390,7 +405,7 @@ func (p *Parser) evalExpressionValue(metricID, code string, raw_value interface{
 	}
 	if ms.program == nil {
 		ms.env = defaultExprEnv()
-		ms.program, err = expr.Compile(code, expr.Env(ms.env), expr.AsFloat64())
+		ms.program, err = expr.Compile(code, expr.Env(exprEnvTypes(ms.env)), expr.AsFloat64())
 		if err != nil {
 			return value, fmt.Errorf("failed to compile expression %q: %w", code, err)
 		}
@@ -435,7 +450,8 @@ func (p *Parser) evalExpressionLabel(metricID, label, code string, rawValue inte
 	}
 	if ms.program == nil {
 		ms.env = defaultExprEnv()
-		ms.program, err = expr.Compile(code, expr.Env(ms.env))
+		ms.env[env_last_result] = ""
+		ms.program, err = expr.Compile(code, expr.Env(exprEnvTypes(ms.env)))
 		if err != nil {
 			return "", fmt.Errorf("failed to compile dynamic label expression %q: %w", code, err)
 		}
@@ -465,6 +481,7 @@ func (p *Parser) evalExpressionLabel(metricID, label, code string, rawValue inte
 
 	// Update the dynamic state
 	ms.dynamic.LastExprResultString = ret
+	ms.dynamic.LastExprRawValue = rawValue
 	ms.dynamic.LastExprValue = value
 	ms.dynamic.LastExprTimestamp = now()
 
